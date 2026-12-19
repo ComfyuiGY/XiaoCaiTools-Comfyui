@@ -85,8 +85,10 @@ function updateDynamicInputs(node, targetCount) {
 app.registerExtension({
     name: "XiaoCaiTools.UltraSwitch",
     async beforeRegisterNodeDef(nodeType, nodeData, app) {
-        // 支持两种节点类型
-        if (nodeData.name !== "UltraSwitch" && nodeData.name !== "UltraSwitchSelect") {
+        // 支持三种节点类型（自动 / 手动列表 / 整数接入）
+        if (nodeData.name !== "UltraSwitch"
+            && nodeData.name !== "UltraSwitchSelectList"
+            && nodeData.name !== "UltraSwitchSelectInt") {
             return;
         }
         
@@ -142,8 +144,8 @@ app.registerExtension({
             return result;
         };
         
-        // 对于手动选择节点，还需要处理选择控件的动态范围
-        if (nodeData.name === "UltraSwitchSelect") {
+        // ========== 手动列表节点：数字下拉 1~N 联动 ==========
+        if (nodeData.name === "UltraSwitchSelectList") {
             const onNodeCreatedSelect = nodeType.prototype.onNodeCreated;
             nodeType.prototype.onNodeCreated = function() {
                 const result = onNodeCreatedSelect?.apply(this, arguments);
@@ -153,23 +155,18 @@ app.registerExtension({
                 const selectWidget = this.widgets?.find(w => w.name === "选择");
                 
                 if (inputcountWidget && selectWidget) {
-                    // 更新选择控件的可选范围
+                    // 更新选择控件的可选范围（数字 1~N）
                     const updateSelectRange = (count) => {
                         const maxVal = parseInt(count);
                         const options = [];
                         for (let i = 1; i <= maxVal; i++) {
-                            options.push(`选择输入${i}`);
+                            options.push(String(i));
                         }
                         selectWidget.options.values = options;
-                        // 如果当前值超出范围，重置为第一个
-                        const currentMatch = selectWidget.value.match(/选择输入(\d+)/);
-                        if (currentMatch) {
-                            const currentIndex = parseInt(currentMatch[1]);
-                            if (currentIndex > maxVal) {
-                                selectWidget.value = `选择输入1`;
-                            }
-                        } else {
-                            selectWidget.value = `选择输入1`;
+                        // 如果当前值超出范围，重置为 1
+                        const currentIndex = parseInt(selectWidget.value);
+                        if (!currentIndex || currentIndex > maxVal || currentIndex < 1) {
+                            selectWidget.value = "1";
                         }
                         self.setSize?.(self.computeSize());
                         if (app.canvas) app.canvas.setDirty(true);
@@ -185,6 +182,42 @@ app.registerExtension({
                     // 初始化范围
                     setTimeout(() => {
                         updateSelectRange(inputcountWidget.value || "2");
+                    }, 100);
+                }
+                
+                return result;
+            };
+        }
+        
+        // ========== 整数接入节点：INT 值 clamp 到 1~N ==========
+        if (nodeData.name === "UltraSwitchSelectInt") {
+            const onNodeCreatedSelect = nodeType.prototype.onNodeCreated;
+            nodeType.prototype.onNodeCreated = function() {
+                const result = onNodeCreatedSelect?.apply(this, arguments);
+                
+                const self = this;
+                const inputcountWidget = this.widgets?.find(w => w.name === "接入数量");
+                const selectWidget = this.widgets?.find(w => w.name === "选择");
+                
+                if (inputcountWidget && selectWidget) {
+                    const clampSelect = (count) => {
+                        const maxVal = parseInt(count);
+                        let v = parseInt(selectWidget.value);
+                        if (isNaN(v) || v < 1) v = 1;
+                        if (v > maxVal) v = maxVal;
+                        selectWidget.value = v;
+                        self.setSize?.(self.computeSize());
+                        if (app.canvas) app.canvas.setDirty(true);
+                    };
+                    
+                    const originalCallback = inputcountWidget.callback;
+                    inputcountWidget.callback = function(value) {
+                        if (originalCallback) originalCallback.call(this, value);
+                        clampSelect(value);
+                    };
+                    
+                    setTimeout(() => {
+                        clampSelect(inputcountWidget.value || "2");
                     }, 100);
                 }
                 

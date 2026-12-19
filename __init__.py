@@ -53,6 +53,13 @@ modules_config = [
         "ImageSaver": "📸 图像保存(高级)",
         "ImageSaverSimple": "📸 图像保存(简单)",
     }),
+        # ========== 视频保存 ==========
+    ("video_saver.py", "video_saver", {
+        "VideoSaver": "🎬 视频保存",
+    }),
+     ("int_button_selector.py", "int_button_selector", {
+        "IntButtonSelector": "🔢 整数选择器(按钮)",
+    }),
     ("text_with_index.py", "text_with_index", {
         "TextWithIndex": "📊 带索引文本",
     }),
@@ -81,7 +88,8 @@ modules_config = [
     }),
     ("ultra_switch.py", "ultra_switch", {
         "UltraSwitch": "🔄 万能判断切换(自动)",
-        "UltraSwitchSelect": "🎛️ 万能判断切换(手动)",
+        "UltraSwitchSelectList": "🎛️ 万能判断切换(手动列表)",
+		"UltraSwitchSelectInt": "🎛️ 万能判断切换(整数接入)",
     }),
     ("text_file_reader.py", "text_file_reader", {
         "XiaoCaiTextFileReader": "📄 文本文件读取器",

@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """
 图像保存节点
-支持时间表达式和动态文件名
+支持时间表达式：[time(格式)]
 """
 
 import os
@@ -15,96 +15,18 @@ from PIL import Image, PngImagePlugin
 import numpy as np
 
 
-class ImageSaver:
-    """
-    图像保存节点
-    支持时间表达式：%date:yyyyMMddhhmmss% 和 [time(%Y-%m-%d-%hhmmss)]
-    """
+class BaseImageSaver:
+    """图像保存基类"""
     
     def __init__(self):
         self.output_dir = folder_paths.output_directory
         self.type = 'output'
     
-    @classmethod
-    def INPUT_TYPES(cls):
-        return {
-            "required": {
-                "图像": ("IMAGE", {"tooltip": "要保存的图像"}),
-                "输出路径": ("STRING", {
-                    "default": "",
-                    "multiline": False,
-                    "tooltip": "输出路径，支持时间表达式\n例如：[time(%Y-%m-%d)] 或 %date:yyyyMMdd%"
-                }),
-                "文件名前缀": ("STRING", {
-                    "default": "Comfyui",
-                    "multiline": False,
-                    "tooltip": "文件名前缀"
-                }),
-                "文件名分隔符": ("STRING", {
-                    "default": "_",
-                    "multiline": False,
-                    "tooltip": "前缀和序号之间的分隔符"
-                }),
-                "文件名序号位数": ("INT", {
-                    "default": 3,
-                    "min": 1,
-                    "max": 9,
-                    "step": 1,
-                    "tooltip": "序号位数（如3位：001）"
-                }),
-                "起始序号": ("INT", {
-                    "default": 1,
-                    "min": 0,
-                    "max": 9999,
-                    "step": 1,
-                    "tooltip": "起始序号值"
-                }),
-                "dpi": ("INT", {
-                    "default": 300,
-                    "min": 72,
-                    "max": 1200,
-                    "step": 1,
-                    "tooltip": "图像DPI"
-                }),
-                "质量": ("INT", {
-                    "default": 100,
-                    "min": 1,
-                    "max": 100,
-                    "step": 1,
-                    "tooltip": "JPEG/WEBP压缩质量（1-100）"
-                }),
-                "图片格式": (["png", "jpg", "jpeg", "webp", "bmp", "tiff"], {
-                    "default": "png",
-                    "tooltip": "输出图片格式"
-                }),
-                "保存工作流": ("BOOLEAN", {
-                    "default": True,
-                    "label_on": "✅ 保存",
-                    "label_off": "❌ 不保存",
-                    "tooltip": "开启：将工作流信息保存到图片中（PNG格式支持）\n关闭：不保存工作流信息"
-                }),
-                "预览图像": ("BOOLEAN", {
-                    "default": True,
-                    "label_on": "👁️ 预览",
-                    "label_off": "🚫 不预览",
-                    "tooltip": "开启：在节点输出中显示图像预览\n关闭：不显示预览，节省内存"
-                }),
-            },
-            "hidden": {
-                "prompt": "PROMPT",
-                "extra_pnginfo": "EXTRA_PNGINFO",
-                "unique_id": "UNIQUE_ID",
-            }
-        }
-    
-    RETURN_TYPES = ("IMAGE", "STRING",)
-    RETURN_NAMES = ("图像", "保存路径",)
-    FUNCTION = "save_images"
-    OUTPUT_NODE = True
-    CATEGORY = "🥣 清粥小菜工具箱"
-    
     def parse_time_expressions(self, text, current_time=None):
-        """解析时间表达式"""
+        """解析时间表达式
+        支持格式：[time(格式)] - 使用 Python strftime 格式
+        例如：[time(%Y年%m月%d日)] → 2026年07月30日
+        """
         if not text:
             return text
         
@@ -120,22 +42,11 @@ class ImageSaver:
             format_str = match.group(1)
             try:
                 return current_time.strftime(format_str)
-            except:
+            except Exception as e:
+                print(f"[ImageSaver] [time] 格式错误: {format_str}, {e}")
                 return match.group(0)
         
         result = time_pattern.sub(replace_time, result)
-        
-        # 解析 %date:format% 格式
-        date_pattern = re.compile(r'%date:([^%]+)%')
-        
-        def replace_date(match):
-            format_str = match.group(1)
-            try:
-                return current_time.strftime(format_str)
-            except:
-                return match.group(0)
-        
-        result = date_pattern.sub(replace_date, result)
         
         return result
     
@@ -146,6 +57,7 @@ class ImageSaver:
         else:
             parsed_path = self.parse_time_expressions(base_path, current_time)
             
+            # 判断是否为绝对路径
             is_abs = False
             if os.path.isabs(parsed_path):
                 is_abs = True
@@ -167,6 +79,132 @@ class ImageSaver:
         
         return save_dir
     
+    def tensor2pil(self, tensor):
+        """将 ComfyUI 的图像张量转换为 PIL Image"""
+        if tensor is None:
+            return None
+        
+        i = tensor.cpu()
+        
+        if i.dim() == 4:
+            i = i.squeeze(0)
+        
+        i = i.numpy()
+        
+        if i.max() <= 1.0:
+            i = i * 255.0
+        
+        i = np.clip(i, 0, 255).astype(np.uint8)
+        
+        img = Image.fromarray(i)
+        return img
+    
+    def get_subfolder(self, save_dir):
+        """计算子文件夹路径"""
+        subfolder = ""
+        if save_dir != self.output_dir:
+            try:
+                rel_path = os.path.relpath(save_dir, self.output_dir)
+                if rel_path != ".":
+                    subfolder = rel_path.replace(os.sep, "/")
+            except ValueError:
+                parts = save_dir.split(os.sep)
+                if len(parts) > 1 and re.match(r'^[a-zA-Z]:$', parts[0]):
+                    parts = parts[1:]
+                parts = [p for p in parts if p]
+                if parts:
+                    subfolder = os.path.join(*parts).replace(os.sep, "/")
+                else:
+                    subfolder = ""
+        return subfolder
+
+
+class ImageSaver(BaseImageSaver):
+    """
+    📸 图像保存(高级)
+    支持时间表达式 [time(格式)]，使用 Python strftime 格式
+    """
+    
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {
+            "required": {
+                "图像": ("IMAGE", {"tooltip": "要保存的图像"}),
+                "输出路径": ("STRING", {
+                    "default": "",
+                    "multiline": False,
+                    "tooltip": "输出路径，支持 [time(格式)] 表达式\n"
+                              "示例：[time(%Y-%m-%d)] → 2026-07-30"
+                }),
+                "文件名前缀": ("STRING", {
+                    "default": "Comfyui",
+                    "multiline": False,
+                    "tooltip": "文件名前缀，支持 [time(格式)] 表达式\n"
+                              "示例：[time(%Y%m%d)]_Comfyui → 20260730_Comfyui"
+                }),
+                "文件名分隔符": ("STRING", {
+                    "default": "_",
+                    "multiline": False,
+                    "tooltip": "前缀和序号之间的分隔符，默认为 _"
+                }),
+                "文件名序号位数": ("INT", {
+                    "default": 3,
+                    "min": 1,
+                    "max": 9,
+                    "step": 1,
+                    "tooltip": "序号位数，如 3 位则显示 001"
+                }),
+                "起始序号": ("INT", {
+                    "default": 1,
+                    "min": 0,
+                    "max": 9999,
+                    "step": 1,
+                    "tooltip": "起始序号值"
+                }),
+                "dpi": ("INT", {
+                    "default": 300,
+                    "min": 72,
+                    "max": 1200,
+                    "step": 1,
+                    "tooltip": "图像 DPI，范围 72-1200"
+                }),
+                "质量": ("INT", {
+                    "default": 100,
+                    "min": 1,
+                    "max": 100,
+                    "step": 1,
+                    "tooltip": "JPEG/WEBP 压缩质量，1-100"
+                }),
+                "图片格式": (["png", "jpg", "jpeg", "webp", "bmp", "tiff"], {
+                    "default": "png",
+                    "tooltip": "输出图片格式"
+                }),
+                "保存工作流": ("BOOLEAN", {
+                    "default": True,
+                    "label_on": "✅ 保存",
+                    "label_off": "❌ 不保存",
+                    "tooltip": "开启：将工作流信息保存到 PNG 图片中\n关闭：不保存工作流信息"
+                }),
+                "预览图像": ("BOOLEAN", {
+                    "default": True,
+                    "label_on": "👁️ 预览",
+                    "label_off": "🚫 不预览",
+                    "tooltip": "开启：在节点输出中显示图像预览\n关闭：不显示预览，节省内存"
+                }),
+            },
+            "hidden": {
+                "prompt": "PROMPT",
+                "extra_pnginfo": "EXTRA_PNGINFO",
+                "unique_id": "UNIQUE_ID",
+            }
+        }
+    
+    RETURN_TYPES = ("IMAGE", "STRING",)
+    RETURN_NAMES = ("图像", "保存路径",)
+    FUNCTION = "save_images"
+    OUTPUT_NODE = True
+    CATEGORY = "🥣 清粥小菜工具箱"
+    
     def get_next_filename(self, directory, prefix, delimiter, number_padding, start_number):
         """获取下一个可用的文件名"""
         pattern = f"{re.escape(prefix)}{re.escape(delimiter)}(\\d+)"
@@ -187,26 +225,6 @@ class ImageSaver:
             next_num = start_number
         
         return next_num
-    
-    def tensor2pil(self, tensor):
-        """将 ComfyUI 的图像张量转换为 PIL Image"""
-        if tensor is None:
-            return None
-        
-        i = tensor.cpu()
-        
-        if i.dim() == 4:
-            i = i.squeeze(0)
-        
-        i = i.numpy()
-        
-        if i.max() <= 1.0:
-            i = i * 255.0
-        
-        i = np.clip(i, 0, 255).astype(np.uint8)
-        
-        img = Image.fromarray(i)
-        return img
     
     def save_images(self, 图像, 输出路径="", 文件名前缀="Comfyui", 文件名分隔符="_",
                     文件名序号位数=4, 起始序号=1, dpi=300, 质量=100, 
@@ -231,21 +249,7 @@ class ImageSaver:
         results = []
         
         # 计算子文件夹路径
-        subfolder = ""
-        if save_dir != self.output_dir:
-            try:
-                rel_path = os.path.relpath(save_dir, self.output_dir)
-                if rel_path != ".":
-                    subfolder = rel_path.replace(os.sep, "/")
-            except ValueError:
-                parts = save_dir.split(os.sep)
-                if len(parts) > 1 and re.match(r'^[a-zA-Z]:$', parts[0]):
-                    parts = parts[1:]
-                parts = [p for p in parts if p]
-                if parts:
-                    subfolder = os.path.join(*parts).replace(os.sep, "/")
-                else:
-                    subfolder = ""
+        subfolder = self.get_subfolder(save_dir)
         
         for idx, image in enumerate(图像):
             img = self.tensor2pil(image)
@@ -296,20 +300,22 @@ class ImageSaver:
                 print(f"[ImageSaver] 保存失败: {e}")
         
         # 构建返回结果
-        result = (图像, "\n".join(output_files))
-        
         if 预览图像 and results:
-            return {"ui": {"images": results}, "result": result}
+            return {
+                "ui": {"images": results},
+                "result": (图像, "\n".join(output_files))
+            }
         else:
-            return {"result": result}
+            return {
+                "result": (图像, "\n".join(output_files))
+            }
 
 
-class ImageSaverSimple:
-    """简单图像保存节点"""
-    
-    def __init__(self):
-        self.output_dir = folder_paths.output_directory
-        self.type = 'output'
+class ImageSaverSimple(BaseImageSaver):
+    """
+    📸 图像保存(简单)
+    支持时间表达式 [time(格式)]，使用 Python strftime 格式
+    """
     
     @classmethod
     def INPUT_TYPES(cls):
@@ -319,12 +325,15 @@ class ImageSaverSimple:
                 "输出路径": ("STRING", {
                     "default": "[time(%Y-%m-%d)]",
                     "multiline": False,
-                    "tooltip": "输出路径，支持时间表达式"
+                    "tooltip": "输出路径，支持 [time(格式)] 表达式\n"
+                              "示例：[time(%Y-%m-%d)] → 2024-12-01"
                 }),
                 "文件名模板": ("STRING", {
                     "default": "Comfyui_[time(%Y%m%d_%H%M%S)]",
                     "multiline": False,
-                    "tooltip": "文件名模板，支持时间表达式\n如已存在相同文件会自动添加序号"
+                    "tooltip": "文件名模板，支持 [time(格式)] 表达式\n"
+                              "示例：Comfyui_[time(%Y%m%d)] → Comfyui_20241201\n"
+                              "如已存在相同文件会自动添加序号"
                 }),
                 "图片格式": (["png", "jpg", "jpeg", "webp"], {
                     "default": "png",
@@ -335,13 +344,13 @@ class ImageSaverSimple:
                     "min": 1,
                     "max": 100,
                     "step": 1,
-                    "tooltip": "JPEG/WEBP压缩质量（1-100）"
+                    "tooltip": "JPEG/WEBP 压缩质量，1-100"
                 }),
                 "保存工作流": ("BOOLEAN", {
                     "default": True,
                     "label_on": "✅ 保存",
                     "label_off": "❌ 不保存",
-                    "tooltip": "开启：将工作流信息保存到图片中（PNG格式支持）\n关闭：不保存工作流信息"
+                    "tooltip": "开启：将工作流信息保存到 PNG 图片中\n关闭：不保存工作流信息"
                 }),
                 "预览图像": ("BOOLEAN", {
                     "default": True,
@@ -362,65 +371,6 @@ class ImageSaverSimple:
     FUNCTION = "save_image"
     OUTPUT_NODE = True
     CATEGORY = "🥣 清粥小菜工具箱"
-    
-    def parse_time_expressions(self, text):
-        """解析时间表达式"""
-        if not text:
-            return text
-        
-        current_time = datetime.now()
-        
-        time_pattern = re.compile(r'\[time\(([^)]+)\)\]')
-        
-        def replace_time(match):
-            format_str = match.group(1)
-            try:
-                return current_time.strftime(format_str)
-            except:
-                return match.group(0)
-        
-        result = time_pattern.sub(replace_time, text)
-        
-        date_pattern = re.compile(r'%date:([^%]+)%')
-        
-        def replace_date(match):
-            format_str = match.group(1)
-            try:
-                return current_time.strftime(format_str)
-            except:
-                return match.group(0)
-        
-        result = date_pattern.sub(replace_date, result)
-        
-        return result
-    
-    def get_save_directory(self, base_path):
-        """获取保存目录"""
-        if not base_path or not base_path.strip():
-            save_dir = self.output_dir
-        else:
-            parsed_path = self.parse_time_expressions(base_path)
-            
-            is_abs = False
-            if os.path.isabs(parsed_path):
-                is_abs = True
-            if re.match(r'^[a-zA-Z]:[/\\]', parsed_path):
-                is_abs = True
-            if re.search(r'[a-zA-Z]:[/\\]', parsed_path):
-                is_abs = True
-            
-            if is_abs:
-                save_dir = parsed_path
-            else:
-                if parsed_path.startswith('./') or parsed_path.startswith('.\\'):
-                    parsed_path = parsed_path[2:]
-                parsed_path = parsed_path.strip('/\\')
-                save_dir = os.path.join(self.output_dir, parsed_path)
-        
-        if not os.path.exists(save_dir):
-            os.makedirs(save_dir, exist_ok=True)
-        
-        return save_dir
     
     def get_unique_filename(self, directory, base_filename, extension):
         """获取唯一文件名，如果文件已存在则自动添加序号"""
@@ -446,52 +396,18 @@ class ImageSaverSimple:
                 return f"{new_base}{ext}"
             counter += 1
     
-    def tensor2pil(self, tensor):
-        """将 ComfyUI 的图像张量转换为 PIL Image"""
-        if tensor is None:
-            return None
-        
-        i = tensor.cpu()
-        
-        if i.dim() == 4:
-            i = i.squeeze(0)
-        
-        i = i.numpy()
-        
-        if i.max() <= 1.0:
-            i = i * 255.0
-        
-        i = np.clip(i, 0, 255).astype(np.uint8)
-        
-        img = Image.fromarray(i)
-        return img
-    
     def save_image(self, 图像, 输出路径, 文件名模板, 图片格式, 质量, 保存工作流=True, 预览图像=True,
                    prompt=None, extra_pnginfo=None, unique_id=None):
         
         current_time = datetime.now()
         
-        parsed_template = self.parse_time_expressions(文件名模板)
+        parsed_template = self.parse_time_expressions(文件名模板, current_time)
         file_extension = '.' + 图片格式.lower()
         
-        save_dir = self.get_save_directory(输出路径)
+        save_dir = self.get_save_directory(输出路径, current_time)
         
         # 计算子文件夹路径
-        subfolder = ""
-        if save_dir != self.output_dir:
-            try:
-                rel_path = os.path.relpath(save_dir, self.output_dir)
-                if rel_path != ".":
-                    subfolder = rel_path.replace(os.sep, "/")
-            except ValueError:
-                parts = save_dir.split(os.sep)
-                if len(parts) > 1 and re.match(r'^[a-zA-Z]:$', parts[0]):
-                    parts = parts[1:]
-                parts = [p for p in parts if p]
-                if parts:
-                    subfolder = os.path.join(*parts).replace(os.sep, "/")
-                else:
-                    subfolder = ""
+        subfolder = self.get_subfolder(save_dir)
         
         output_files = []
         results = []
@@ -546,12 +462,15 @@ class ImageSaverSimple:
                 print(f"[ImageSaverSimple] 保存失败: {e}")
         
         # 构建返回结果
-        result = (图像, "\n".join(output_files))
-        
         if 预览图像 and results:
-            return {"ui": {"images": results}, "result": result}
+            return {
+                "ui": {"images": results},
+                "result": (图像, "\n".join(output_files))
+            }
         else:
-            return {"result": result}
+            return {
+                "result": (图像, "\n".join(output_files))
+            }
 
 
 NODE_CLASS_MAPPINGS = {
