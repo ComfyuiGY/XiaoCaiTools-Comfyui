@@ -8,8 +8,8 @@ function getParams(node) {
     if (!整数Widget || !最大Widget || !每行Widget) return null;
 
     let maxVal = Math.max(1, parseInt(最大Widget.value) || 12);
-    let cols = parseInt(每行Widget.value) || 3;
-    cols = Math.min(5, Math.max(3, cols));
+    let cols = parseInt(每行Widget.value) || 2;
+    cols = Math.min(10, Math.max(2, cols));   // ← 3~5 改为 2~10
     return { 整数Widget, 最大Widget, 每行Widget, maxVal, cols };
 }
 

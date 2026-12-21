@@ -3,15 +3,24 @@ import { app } from "../../../scripts/app.js";
 
 const SUPPORTED = ["PromptCombiner", "AnimaPromptCombinerT8"];
 const MAX_PARTS = 20;
+const MIN_PART_HEIGHT = 46;
+const DEFAULT_PART_HEIGHT = 64;
+// 固定头部高度：标题栏 + 组合提示词输出 + 接入数量 + 分隔符 + 边距
+// 调小可减少底部留白；96 为当前适配值
+const FIXED_HEADER_HEIGHT = 95;
+
+function markDirty() {
+    app.graph?.setDirtyCanvas?.(true, false);
+    app.canvas?.setDirty?.(true, false);
+}
 
 /**
- * 仅对「接入点」版：按 接入数量 动态增删 段落_N 输入 slot（保留已有连线）
+ * 接入点版：按 接入数量 动态增删 段落_N 输入 slot（保留已有连线）
  */
 function updatePartSlots(node, targetCount) {
     if (!node || !node.inputs) return;
     targetCount = Math.max(2, Math.min(MAX_PARTS, parseInt(targetCount) || 2));
 
-    // 保存现有连接
     const connections = {};
     for (const input of node.inputs) {
         if (input.link !== null && input.name && input.name.startsWith("段落_")) {
@@ -26,7 +35,6 @@ function updatePartSlots(node, targetCount) {
         }
     }
 
-    // 移除超出数量的 slot（从后往前）
     const toRemove = [];
     for (let i = node.inputs.length - 1; i >= 0; i--) {
         const input = node.inputs[i];
@@ -39,7 +47,6 @@ function updatePartSlots(node, targetCount) {
         node.removeInput(idx);
     }
 
-    // 补齐缺失的 slot
     for (let i = 1; i <= targetCount; i++) {
         const name = `段落_${i}`;
         if (!node.inputs.some(inp => inp.name === name)) {
@@ -60,19 +67,19 @@ function updatePartSlots(node, targetCount) {
                             type: "STRING",
                         };
                         node.graph.afterChange?.();
-                        if (app.canvas) app.canvas.setDirty(true, true);
+                        markDirty();
                     }
                 }, 50);
             }
         }
     }
 
-    node.setSize?.(node.computeSize());
-    if (app.canvas) app.canvas.setDirty(true, true);
+    fitNodeHeight(node, targetCount);
+    markDirty();
 }
 
 /**
- * 仅对普通版：控制 段落_N widget 显隐（保留原逻辑）
+ * 普通版：只改段落 widget 的 computeSize，不重写 node.computeSize
  */
 function applyWidgetVisibility(node, targetCount) {
     if (!node || !node.widgets) return;
@@ -90,23 +97,65 @@ function applyWidgetVisibility(node, targetCount) {
         const idx = parseInt(w.name.split("_")[1]);
         const visible = idx <= targetCount;
         w.hidden = !visible;
-
         if (visible) {
             w.value = node._partValues[w.name] ?? w.value;
-            const fixedH = 64;
-            const wWidth = node.size[0] || 300;
-            w._autoHeight = fixedH;
-            w.computeSize = function (width) {
-                const ww = Math.max(120, (width || wWidth) - 20);
-                return [ww, fixedH];
-            };
+            w.computeSize = (width) => [
+                Math.max(120, (width || node.size?.[0] || 300) - 20),
+                DEFAULT_PART_HEIGHT,
+            ];
         } else {
             w.computeSize = () => [0, 0];
         }
     }
 
-    node.setSize?.(node.computeSize());
-    if (app.canvas) app.canvas.setDirty(true, true);
+    fitNodeHeight(node, targetCount);
+    setTimeout(() => updatePartHeights(node, targetCount), 0);
+    setTimeout(() => updatePartHeights(node, targetCount), 50);
+    markDirty();
+}
+
+/**
+ * 切换数量/初始化时，按默认段高设置节点高度
+ */
+function fitNodeHeight(node, targetCount) {
+    if (!node) return;
+    const width = node.size?.[0] || 300;
+    const targetH = FIXED_HEADER_HEIGHT + targetCount * DEFAULT_PART_HEIGHT;
+    const curH = node.size?.[1] || 0;
+    if (Math.abs(curH - targetH) > 1) {
+        node.setSize?.([width, targetH]);
+    }
+}
+
+/**
+ * 拖动时按当前节点高度均分段落
+ */
+function updatePartHeights(node, targetCount) {
+    if (!node || !node.widgets) return;
+    if (!targetCount) {
+        const countWidget = node.widgets.find(w => w.name === "接入数量");
+        targetCount = Math.max(2, Math.min(MAX_PARTS, parseInt(countWidget?.value) || 2));
+    }
+
+    const width = node.size?.[0] || 300;
+    const totalH = node.size?.[1] || 0;
+    const available = Math.max(targetCount * MIN_PART_HEIGHT, totalH - FIXED_HEADER_HEIGHT);
+    const perPartH = Math.max(MIN_PART_HEIGHT, Math.floor(available / targetCount));
+
+    for (const w of node.widgets) {
+        if (!w || !w.name || !w.name.startsWith("段落_")) continue;
+        const idx = parseInt(w.name.split("_")[1]);
+        const visible = idx <= targetCount;
+        w.hidden = !visible;
+        if (visible) {
+            w.computeSize = (wWidth) => [
+                Math.max(120, (wWidth || width) - 20),
+                perPartH,
+            ];
+        } else {
+            w.computeSize = () => [0, 0];
+        }
+    }
 }
 
 app.registerExtension({
@@ -130,11 +179,9 @@ app.registerExtension({
                     countWidget.callback = function (value) {
                         if (origCb) origCb.call(this, value);
                         try {
-                            if (isSlotVersion) {
-                                updatePartSlots(self, parseInt(value) || 2);
-                            } else {
-                                applyWidgetVisibility(self, parseInt(value) || 2);
-                            }
+                            const n = parseInt(value) || 2;
+                            if (isSlotVersion) updatePartSlots(self, n);
+                            else applyWidgetVisibility(self, n);
                         } catch (e) {
                             console.error("[提示词组合器] callback 异常", e);
                         }
@@ -174,13 +221,13 @@ app.registerExtension({
             return result;
         };
 
-        // 仅普通版需要 onResize 均分文本框高度；接入点版不做
         if (!isSlotVersion) {
             const onResize = nodeType.prototype.onResize;
-            nodeType.prototype.onResize = function (size) {
+            nodeType.prototype.onResize = function () {
                 const result = onResize?.apply(this, arguments);
                 try {
-                    if (app.canvas) app.canvas.setDirty(true, true);
+                    updatePartHeights(this);
+                    markDirty();
                 } catch (e) {
                     console.error("[提示词组合器] onResize 异常", e);
                 }
