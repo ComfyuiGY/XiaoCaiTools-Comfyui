@@ -112,11 +112,19 @@ modules_config = [
     # ========== 提示词组合器 ==========
     ("提示词组合器.py", "prompt_combiner", {
         "PromptCombiner": "🔗 提示词组合器",
-        "AnimaPromptCombinerT8": "🔗 提示词组合器(兼容)",
+        "AnimaPromptCombinerT8": "🔗 提示词组合器(接入点)",
     }),
     # ========== 编辑文本 ==========
     ("edit_text.py", "edit_text", {
         "EditText": "✏️ 编辑文本",
+    }),
+    # ========== 普通文本 ==========
+    ("plain_text.py", "plain_text", {
+        "PlainText": "📄 普通文本",
+    }),
+    # ========== 清理缓存 ==========
+    ("clear_cache_xiaocai.py", "clear_cache_xiaocai", {
+        "ClearCacheXiaoCai": "清理缓存-XiaoCai",
     }),
 ]
 

@@ -33,6 +33,4 @@ class EditText:
     def edit_text(self, text="", 编辑文本=""):
         if 编辑文本 != "":
             text = 编辑文本
-            return {"ui": {"text": text}, "result": (text,)}
-        else:
-            return (text,)
+        return {"ui": {"text": text}, "result": (text,)}
