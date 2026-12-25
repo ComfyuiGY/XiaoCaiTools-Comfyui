@@ -5,9 +5,11 @@ const SUPPORTED = ["PromptCombiner", "AnimaPromptCombinerT8"];
 const MAX_PARTS = 20;
 const MIN_PART_HEIGHT = 46;
 const DEFAULT_PART_HEIGHT = 64;
-// 固定头部高度：标题栏 + 组合提示词输出 + 接入数量 + 分隔符 + 边距
-// 调小可减少底部留白；96 为当前适配值
+// 普通版固定头部高度
 const FIXED_HEADER_HEIGHT = 95;
+// 接入点版：每个输入槽高度 + 固定控件区高度
+const SLOT_HEIGHT = 22;
+const SLOT_HEADER_HEIGHT = 50;
 
 function markDirty() {
     app.graph?.setDirtyCanvas?.(true, false);
@@ -74,8 +76,22 @@ function updatePartSlots(node, targetCount) {
         }
     }
 
-    fitNodeHeight(node, targetCount);
+    fitSlotNodeHeight(node, targetCount);
     markDirty();
+}
+
+/**
+ * 接入点版：按输入槽数量计算高度并缩回
+ */
+function fitSlotNodeHeight(node, targetCount) {
+    if (!node) return;
+    const width = node.size?.[0] || 300;
+    // 输入槽通常每个约 20~22px，加上两个固定 widget（接入数量、分隔符）
+    const targetH = SLOT_HEADER_HEIGHT + targetCount * SLOT_HEIGHT;
+    const curH = node.size?.[1] || 0;
+    if (Math.abs(curH - targetH) > 1) {
+        node.setSize?.([width, targetH]);
+    }
 }
 
 /**
@@ -115,7 +131,7 @@ function applyWidgetVisibility(node, targetCount) {
 }
 
 /**
- * 切换数量/初始化时，按默认段高设置节点高度
+ * 普通版：切换数量/初始化时，按默认段高设置节点高度
  */
 function fitNodeHeight(node, targetCount) {
     if (!node) return;
@@ -128,7 +144,7 @@ function fitNodeHeight(node, targetCount) {
 }
 
 /**
- * 拖动时按当前节点高度均分段落
+ * 普通版：拖动时按当前节点高度均分段落
  */
 function updatePartHeights(node, targetCount) {
     if (!node || !node.widgets) return;

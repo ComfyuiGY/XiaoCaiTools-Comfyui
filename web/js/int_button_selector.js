@@ -1,51 +1,83 @@
 // web/js/int_button_selector.js
 import { app } from "../../../scripts/app.js";
 
+const HIDDEN_WIDGETS = ["整数"];
+const MIN_BTN_H = 24;
+const MIN_BTN_W = 24;
+const GAP = 6;
+const PAD = 8;
+
 function getParams(node) {
     const 整数Widget = node.widgets?.find(w => w.name === "整数");
     const 最大Widget = node.widgets?.find(w => w.name === "最大值");
     const 每行Widget = node.widgets?.find(w => w.name === "每行个数");
     if (!整数Widget || !最大Widget || !每行Widget) return null;
 
-    let maxVal = Math.max(1, parseInt(最大Widget.value) || 12);
+    const maxVal = Math.max(1, parseInt(最大Widget.value) || 12);
     let cols = parseInt(每行Widget.value) || 2;
-    cols = Math.min(10, Math.max(2, cols));   // ← 3~5 改为 2~10
-    return { 整数Widget, 最大Widget, 每行Widget, maxVal, cols };
+    cols = Math.min(10, Math.max(1, cols));
+    const effectiveCols = Math.max(1, Math.min(cols, maxVal));
+    return { 整数Widget, 最大Widget, 每行Widget, maxVal, cols: effectiveCols };
 }
 
-/**
- * 计算按钮区域布局：宽度按节点宽度均分，高度按可用高度均分（非强制正方形）
- */
+function hideControlWidgets(node) {
+    if (!node?.widgets) return;
+    for (const w of node.widgets) {
+        if (w && HIDDEN_WIDGETS.includes(w.name)) {
+            w.hidden = true;
+            w.computeSize = () => [0, 0];
+            w.draw = () => {};
+        }
+    }
+}
+
+function getWidgetAreaHeight(node) {
+    let h = 34;
+    for (const w of node.widgets || []) {
+        if (!w || w.hidden) continue;
+        h += 22;
+    }
+    return h;
+}
+
 function computeGridLayout(node, params) {
     const { maxVal, cols } = params;
-
-    // 估算 widgets 占用的高度：标题 + 每个 widget
-    const widgetAreaH = 30 + (node.widgets ? node.widgets.length * 24 : 0);
-    const padding = 8;
-    const gap = 6;
-
-    const availW = Math.max(60, node.size[0] - padding * 2);
-    const availH = Math.max(30, node.size[1] - widgetAreaH - padding);
-
     const rows = Math.ceil(maxVal / cols);
 
-    // ★ 宽度：按列均分；高度：按行均分（各自独立，不取 min 变正方形）
-    const btnW = Math.max(18, Math.floor((availW - gap * (cols - 1)) / cols));
-    const btnH = Math.max(14, Math.floor((availH - gap * (rows - 1)) / rows));
+    const widgetAreaH = getWidgetAreaHeight(node);
+    const availW = Math.max(60, node.size[0] - PAD * 2);
+    const availH = Math.max(rows * MIN_BTN_H + (rows - 1) * GAP, node.size[1] - widgetAreaH - PAD);
 
-    // 网格整体居中（水平居中，底部对齐）
-    const gridW = cols * btnW + gap * (cols - 1);
-    const gridH = rows * btnH + gap * (rows - 1);
-    const startX = padding + Math.floor((availW - gridW) / 2);
-    const startY = node.size[1] - padding - gridH;
+    const btnW = Math.max(MIN_BTN_W, Math.floor((availW - GAP * (cols - 1)) / cols));
+    const btnH = Math.max(MIN_BTN_H, Math.floor((availH - GAP * (rows - 1)) / rows));
 
-    return { maxVal, cols, rows, btnW, btnH, gap, startX, startY, gridW, gridH };
+    const gridW = cols * btnW + GAP * (cols - 1);
+    const gridH = rows * btnH + GAP * (rows - 1);
+    const startX = PAD + Math.floor((availW - gridW) / 2);
+    const startY = widgetAreaH - 4;
+
+    return { maxVal, cols, rows, btnW, btnH, gap: GAP, startX, startY, gridW, gridH };
+}
+
+function minNodeHeight(node, params) {
+    const rows = Math.ceil(params.maxVal / params.cols);
+    const widgetH = getWidgetAreaHeight(node);
+    return widgetH - 4 + rows * MIN_BTN_H + (rows - 1) * GAP + PAD;
 }
 
 function refreshNode(node) {
+    hideControlWidgets(node);
     const params = getParams(node);
     if (!params) return;
+
+    // 保证节点高度至少能放下所有按钮
+    const minH = minNodeHeight(node, params);
+    if ((node.size?.[1] || 0) < minH) {
+        node.setSize?.([node.size[0] || 220, minH]);
+    }
+
     node._gridParams = params;
+    node._lastLayout = null;
     if (app.canvas) app.canvas.setDirty(true, true);
 }
 
@@ -60,6 +92,8 @@ app.registerExtension({
         nodeType.prototype.onNodeCreated = function () {
             const result = onNodeCreated?.apply(this, arguments);
             const self = this;
+
+            hideControlWidgets(this);
 
             const params = getParams(this);
             if (params) {
@@ -101,6 +135,11 @@ app.registerExtension({
         const onResize = nodeType.prototype.onResize;
         nodeType.prototype.onResize = function (size) {
             const result = onResize?.apply(this, arguments);
+            const params = getParams(this);
+            if (params) {
+                const minH = minNodeHeight(this, params);
+                if (size && size[1] < minH) size[1] = minH;
+            }
             refreshNode(this);
             return result;
         };
@@ -108,6 +147,8 @@ app.registerExtension({
         const onDrawForeground = nodeType.prototype.onDrawForeground;
         nodeType.prototype.onDrawForeground = function (ctx) {
             onDrawForeground?.apply(this, arguments);
+
+            hideControlWidgets(this);
 
             const params = this._gridParams || getParams(this);
             if (!params) return;
